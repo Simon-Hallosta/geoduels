@@ -1,5 +1,6 @@
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
+import { Minus, Plus } from 'lucide-react';
 
 type Props = {
   children: ReactNode;
@@ -7,6 +8,28 @@ type Props = {
   canFinalizeGuess: boolean;
   guessSubmitted: boolean;
 };
+
+const MINIMAP_SIZE_STORAGE_KEY = 'geoduels.minimapSizePreset';
+
+const DESKTOP_SIZE_PRESETS = [
+  { width: '52vw', height: '52vh' },
+  { width: '60vw', height: '62vh' },
+  { width: '65vw', height: '72vh' },
+  { width: '70vw', height: '80vh' }
+] as const;
+
+function readStoredPreset() {
+  if (typeof window === 'undefined') return 0;
+
+  try {
+    const parsed = Number(window.localStorage.getItem(MINIMAP_SIZE_STORAGE_KEY));
+    if (Number.isInteger(parsed) && parsed >= 0 && parsed < DESKTOP_SIZE_PRESETS.length) return parsed;
+  } catch {
+    // Ignore storage access failures and fall back to the default preset.
+  }
+
+  return 0;
+}
 
 export default function MinimapPanel({ children, onFinalize, canFinalizeGuess, guessSubmitted }: Props) {
   const RIGHT_GUTTER_PX = 80;
@@ -16,8 +39,10 @@ export default function MinimapPanel({ children, onFinalize, canFinalizeGuess, g
   const resizeLockedRef = useRef(false);
   const suppressNextPanelClickRef = useRef(false);
   const [desktopHovered, setDesktopHovered] = useState(false);
+  const [desktopFocused, setDesktopFocused] = useState(false);
   const [mobileExpanded, setMobileExpanded] = useState(false);
   const [isDesktop, setIsDesktop] = useState(false);
+  const [desktopSizePreset, setDesktopSizePreset] = useState(readStoredPreset);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -27,6 +52,10 @@ export default function MinimapPanel({ children, onFinalize, canFinalizeGuess, g
       const desktop = mediaQuery.matches;
       setIsDesktop(desktop);
       if (desktop) setMobileExpanded(false);
+      if (!desktop) {
+        setDesktopHovered(false);
+        setDesktopFocused(false);
+      }
     };
 
     syncViewport();
@@ -71,8 +100,25 @@ export default function MinimapPanel({ children, onFinalize, canFinalizeGuess, g
   }, [isDesktop]);
 
   const expanded = isDesktop ? desktopHovered : mobileExpanded;
+  const desktopExpanded = isDesktop && (desktopHovered || desktopFocused);
   const reserveRightGutter = isDesktop || !mobileExpanded;
   const finalizeLabel = guessSubmitted ? 'Waiting for opponent...' : canFinalizeGuess ? 'Guess' : 'Place Pin';
+  const selectedDesktopSize = DESKTOP_SIZE_PRESETS[desktopSizePreset] || DESKTOP_SIZE_PRESETS[0];
+  const desktopSizeLabel = `Map size ${desktopSizePreset + 1} of ${DESKTOP_SIZE_PRESETS.length}`;
+  const canDecreaseDesktopSize = desktopSizePreset > 0;
+  const canIncreaseDesktopSize = desktopSizePreset < DESKTOP_SIZE_PRESETS.length - 1;
+
+  const updateDesktopSizePreset = (delta: -1 | 1) => {
+    setDesktopSizePreset((current) => {
+      const next = Math.max(0, Math.min(DESKTOP_SIZE_PRESETS.length - 1, current + delta));
+      try {
+        window.localStorage.setItem(MINIMAP_SIZE_STORAGE_KEY, String(next));
+      } catch {
+        // Persisting is best-effort; the UI should still work without storage.
+      }
+      return next;
+    });
+  };
 
   const beginPointerGesture = (event: ReactPointerEvent) => {
     activePointerRef.current = {
@@ -120,6 +166,10 @@ export default function MinimapPanel({ children, onFinalize, canFinalizeGuess, g
     onFinalize();
   };
 
+  const stopMapControlPropagation = (event: ReactMouseEvent | ReactPointerEvent) => {
+    event.stopPropagation();
+  };
+
   return (
     <>
       {!isDesktop && mobileExpanded ? (
@@ -136,6 +186,7 @@ export default function MinimapPanel({ children, onFinalize, canFinalizeGuess, g
       ) : null}
       <div
         ref={panelRef}
+        data-testid="minimap-panel"
         onMouseEnter={(event) => {
           if (!isDesktop) return;
           if (resizeLockedRef.current || event.buttons !== 0) {
@@ -152,11 +203,26 @@ export default function MinimapPanel({ children, onFinalize, canFinalizeGuess, g
           }
           setDesktopHovered(false);
         }}
-        className={`absolute bottom-0 right-0 z-30 flex w-full flex-col gap-2 p-3 transition-[width,height] duration-150 ease-out md:bottom-4 md:right-4 md:p-0 md:w-[min(34vw,460px)] md:h-[min(33vh,360px)] ${expanded ? 'md:w-[min(90vw,800px)] md:h-[min(52vh,560px)]' : ''
-          }`}
+        onFocusCapture={() => {
+          if (isDesktop) setDesktopFocused(true);
+        }}
+        onBlurCapture={(event) => {
+          if (!isDesktop) return;
+          const nextTarget = event.relatedTarget;
+          if (nextTarget instanceof Node && event.currentTarget.contains(nextTarget)) return;
+          setDesktopFocused(false);
+        }}
+        className="absolute bottom-0 right-0 z-30 flex w-full flex-col gap-2 p-3 transition-[width,height] duration-150 ease-out md:bottom-4 md:right-4 md:h-[min(33vh,360px)] md:w-[min(34vw,460px)] md:p-0"
         style={{
           right: reserveRightGutter ? `${RIGHT_GUTTER_PX}px` : '0px',
-          width: isDesktop ? undefined : reserveRightGutter ? `calc(100% - ${RIGHT_GUTTER_PX}px)` : '100%'
+          width: isDesktop
+            ? desktopExpanded
+              ? `min(${selectedDesktopSize.width}, calc(100vw - 7rem))`
+              : undefined
+            : reserveRightGutter
+              ? `calc(100% - ${RIGHT_GUTTER_PX}px)`
+              : '100%',
+          height: isDesktop && desktopExpanded ? `min(${selectedDesktopSize.height}, calc(100vh - 7rem))` : undefined
         }}
       >
         <div
@@ -171,6 +237,44 @@ export default function MinimapPanel({ children, onFinalize, canFinalizeGuess, g
             } md:h-auto md:min-h-0 md:flex-1 md:opacity-85 md:hover:opacity-100`}
         >
           {children}
+          {isDesktop ? (
+            <div className="absolute right-3 top-3 z-[1000] flex overflow-hidden rounded-full border border-white/20 bg-hudBg text-white/85 shadow-elev-2 backdrop-blur-hud">
+              <button
+                type="button"
+                aria-label={`Decrease map size. ${desktopSizeLabel}`}
+                title={`Decrease map size. ${desktopSizeLabel}`}
+                disabled={!canDecreaseDesktopSize}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  updateDesktopSizePreset(-1);
+                }}
+                onPointerDown={stopMapControlPropagation}
+                onPointerMove={stopMapControlPropagation}
+                onPointerUp={stopMapControlPropagation}
+                onPointerCancel={stopMapControlPropagation}
+                className="flex h-9 w-9 items-center justify-center border-r border-white/15 transition hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent focus:outline-none focus:ring-2 focus:ring-inset focus:ring-emerald-200/60"
+              >
+                <Minus size={16} strokeWidth={2.4} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                aria-label={`Increase map size. ${desktopSizeLabel}`}
+                title={`Increase map size. ${desktopSizeLabel}`}
+                disabled={!canIncreaseDesktopSize}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  updateDesktopSizePreset(1);
+                }}
+                onPointerDown={stopMapControlPropagation}
+                onPointerMove={stopMapControlPropagation}
+                onPointerUp={stopMapControlPropagation}
+                onPointerCancel={stopMapControlPropagation}
+                className="flex h-9 w-9 items-center justify-center transition hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent focus:outline-none focus:ring-2 focus:ring-inset focus:ring-emerald-200/60"
+              >
+                <Plus size={16} strokeWidth={2.4} aria-hidden="true" />
+              </button>
+            </div>
+          ) : null}
         </div>
         <button
           className={`font-hud relative z-10 min-h-11 w-full rounded-pill border border-emerald-200/35 bg-cta-gradient px-6 py-2 text-center text-sm uppercase tracking-[0.15em] text-white shadow-elev-3 transition hover:brightness-110 disabled:cursor-not-allowed ${guessSubmitted ? 'opacity-45' : 'disabled:opacity-70'}`}
