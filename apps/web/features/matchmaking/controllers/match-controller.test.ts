@@ -227,6 +227,52 @@ describe('MatchController', () => {
     controller.destroy();
   });
 
+  it('starts a local dev singleplayer snapshot when the localhost API is unavailable', async () => {
+    const session: AuthSessionSnapshot = {
+      userId: 'u_local',
+      accessToken: 'local-access-token',
+      onboardingRequired: false,
+      nicknameInput: 'Local'
+    };
+
+    global.fetch = vi.fn(async () => {
+      throw new Error('api offline');
+    }) as typeof fetch;
+
+    const sessionController = {
+      getPlayableSession: vi.fn(async () => session),
+      ensureFreshSession: vi.fn(async () => session),
+      getSessionSnapshot: vi.fn(() => session),
+      refreshSession: vi.fn(async () => null),
+      clearAuthSession: vi.fn()
+    } as any;
+
+    const controller = new MatchController({ config: runtimeConfig, sessionController });
+    controller.start();
+    const matchId = await controller.startSingleplayer();
+
+    expect(matchId).toMatch(/^local-dev-/);
+    expect(controller.getState().connected).toBe(true);
+    expect(controller.getState().snapshot).toMatchObject({
+      matchId,
+      mode: 'singleplayer',
+      phase: 'live',
+      roundPhase: 'round_live'
+    });
+    expect(MockWebSocket.instances).toHaveLength(0);
+
+    const placed = controller.sendGameCommand('guess.place', {
+      userId: 'u_local',
+      lat: 12,
+      lng: 34
+    });
+
+    expect(placed).toBe(true);
+    expect(controller.getState().snapshot?.self?.currentGuess).toEqual({ lat: 12, lng: 34 });
+
+    controller.destroy();
+  });
+
   it('can play match-found sfx for explicit resolved assignments', async () => {
     const session: AuthSessionSnapshot = {
       userId: 'u_lobby',

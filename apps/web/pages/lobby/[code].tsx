@@ -5,6 +5,10 @@ import HomePageView from "../../features/home/page/HomePageView";
 import { useHomeModel } from "../../features/home/model/useHomeModel";
 import { getSiteURL } from "../../lib/site";
 
+function isLocalDevMatch(matchId: string) {
+  return matchId.startsWith("local-dev-");
+}
+
 export default function LobbyInviteRoute() {
   const router = useRouter();
   const rawCode = router.isReady && typeof router.query.code === "string"
@@ -60,7 +64,7 @@ export default function LobbyInviteRoute() {
     const nextMatchId = model.view.meta.activeMatchId;
     const prevMatchId = prevMatchIdRef.current;
     prevMatchIdRef.current = nextMatchId;
-    if (!nextMatchId || nextMatchId === prevMatchId) {
+    if (!nextMatchId || nextMatchId === prevMatchId || isLocalDevMatch(nextMatchId)) {
       return;
     }
     void router.push(`/match/${encodeURIComponent(nextMatchId)}`);

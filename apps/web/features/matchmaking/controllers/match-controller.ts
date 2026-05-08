@@ -40,6 +40,67 @@ const initialState: MatchState = {
   chatMessages: []
 };
 
+function canUseLocalDevFallback(config: RuntimeConfig) {
+  if (config.appVersion !== 'dev') return false;
+  try {
+    const apiURL = new URL(config.apiURL);
+    return apiURL.hostname === 'localhost' || apiURL.hostname === '127.0.0.1';
+  } catch {
+    return false;
+  }
+}
+
+function buildLocalDevSingleplayerSnapshot(session: AuthSessionSnapshot): Snapshot {
+  const now = Date.now();
+  const matchId = `local-dev-${now}`;
+  const userId = session.userId || 'local-dev-player';
+
+  return {
+    matchId,
+    mode: 'singleplayer',
+    config: {
+      ruleset: 'moving',
+      mapKey: 'a-source-world',
+      roundTimerMode: 'fixed',
+      roundTimeLimitMs: 120_000
+    },
+    unranked: true,
+    state: 'live',
+    phase: 'live',
+    roundPhase: 'round_live',
+    phaseStartedAt: now,
+    phaseEndsAt: now + 120_000,
+    roundMsLeft: 120_000,
+    currentRound: {
+      roundId: 'local-dev-round-1',
+      roundNumber: 1,
+      timerStarted: true,
+      location: {
+        panoId: '',
+        heading: 0,
+        pitch: 0
+      }
+    },
+    players: {
+      [userId]: {
+        userId,
+        displayName: 'Local Dev',
+        mmr: 500,
+        hp: 0,
+        totalScore: 0,
+        finalized: false,
+        disconnected: false
+      }
+    },
+    self: {
+      userId
+    },
+    eventSequence: 1,
+    serverUnixMs: now,
+    graceWindowSec: 0
+  };
+}
+
 export class MatchController extends ObservableStore<MatchState> {
   private readonly config: RuntimeConfig;
   private state: MatchState = initialState;
@@ -431,7 +492,25 @@ export class MatchController extends ObservableStore<MatchState> {
         return '';
       }
       this.dispatchMatchmaking({ type: 'set_status', status: 'matched_connecting' });
-      const assignment = await startSingleplayerSession(this.config, session.accessToken, controller.signal);
+      let assignment: { matchId: string; mode?: string; ticket: string; node: string; wsPath: string };
+      try {
+        assignment = await startSingleplayerSession(this.config, session.accessToken, controller.signal);
+      } catch (error) {
+        if (!canUseLocalDevFallback(this.config)) {
+          throw error;
+        }
+        const snapshot = buildLocalDevSingleplayerSnapshot(session);
+        this.activeSession = session;
+        this.patchState({
+          connected: true,
+          snapshot,
+          activeMatchId: snapshot.matchId,
+          queueError: '',
+          connectionIssue: ''
+        });
+        this.dispatchMatchmaking({ type: 'game_connected' });
+        return snapshot.matchId;
+      }
       if (!assignment.node || !assignment.ticket) {
         throw new Error('Singleplayer unavailable');
       }
@@ -485,6 +564,50 @@ export class MatchController extends ObservableStore<MatchState> {
   };
 
   sendGameCommand = (type: string, payload: Record<string, unknown>, options?: SendGameCommandOptions) => {
+    if (!this.socketClient.isOpen() && this.state.snapshot?.matchId.startsWith('local-dev-')) {
+      if (type === 'guess.place') {
+        const lat = typeof payload.lat === 'number' ? payload.lat : undefined;
+        const lng = typeof payload.lng === 'number' ? payload.lng : undefined;
+        const userId = typeof payload.userId === 'string' ? payload.userId : this.state.snapshot.self?.userId || '';
+        if (typeof lat === 'number' && typeof lng === 'number' && userId) {
+          this.patchState({
+            snapshot: {
+              ...this.state.snapshot,
+              self: {
+                userId,
+                currentGuess: { lat, lng }
+              },
+              eventSequence: this.state.snapshot.eventSequence + 1,
+              serverUnixMs: Date.now()
+            }
+          });
+        }
+        return true;
+      }
+      if (type === 'guess.finalize') {
+        const userId = typeof payload.userId === 'string' ? payload.userId : this.state.snapshot.self?.userId || '';
+        if (userId && this.state.snapshot.players[userId]) {
+          this.patchState({
+            snapshot: {
+              ...this.state.snapshot,
+              players: {
+                ...this.state.snapshot.players,
+                [userId]: {
+                  ...this.state.snapshot.players[userId],
+                  finalized: true
+                }
+              },
+              eventSequence: this.state.snapshot.eventSequence + 1,
+              serverUnixMs: Date.now()
+            }
+          });
+        }
+        return true;
+      }
+      if (type === 'session.leave_match') {
+        return true;
+      }
+    }
     if (!this.socketClient.isOpen()) {
       if (!options?.silent) {
         this.markConnectionUnhealthy(options?.errorMessage ?? this.config.connectionErrorMessage, !!options?.forceReconnect);

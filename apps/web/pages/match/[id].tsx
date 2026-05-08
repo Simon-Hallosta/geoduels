@@ -120,6 +120,10 @@ function matchSourceLobbyInviteCode(
   return "";
 }
 
+function isLocalDevMatch(matchId: string) {
+  return matchId.startsWith("local-dev-");
+}
+
 export default function MatchPage() {
   const router = useRouter();
   const routeMatchId = router.isReady
@@ -149,7 +153,7 @@ export default function MatchPage() {
   };
   const handlePlayAgain = async () => {
     const nextMatchId = await model.actions.startSingleplayer();
-    if (nextMatchId) {
+    if (nextMatchId && !isLocalDevMatch(nextMatchId)) {
       void router.push(`/match/${encodeURIComponent(nextMatchId)}`);
     }
     return nextMatchId;

@@ -86,8 +86,12 @@ export function deriveHomeModel({
   const activeMatchId =
     homeResumeMatchId || match.activeMatchId || match.snapshot?.matchId || "";
   const snapshot =
-    routeMatchId && match.snapshot?.matchId === routeMatchId
-      ? match.snapshot
+    routeMatchId
+      ? match.snapshot?.matchId === routeMatchId
+        ? match.snapshot
+        : null
+      : match.snapshot?.matchId?.startsWith("local-dev-")
+        ? match.snapshot
       : null;
   const mode = snapshot?.mode === "singleplayer" ? "singleplayer" : "duel";
   const isSingleplayer = mode === "singleplayer";

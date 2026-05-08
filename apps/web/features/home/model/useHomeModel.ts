@@ -66,6 +66,16 @@ function getErrorMessage(error: unknown, fallback: string) {
   return fallback;
 }
 
+function canUseLocalDevFallback(config: ReturnType<typeof getRuntimeConfig>) {
+  if (config.appVersion !== "dev") return false;
+  try {
+    const apiURL = new URL(config.apiURL);
+    return apiURL.hostname === "localhost" || apiURL.hostname === "127.0.0.1";
+  } catch {
+    return false;
+  }
+}
+
 function buildSessionFromAuthResponse(
   data: AuthResponse,
   fallback: { userId: string; nicknameInput: string },
@@ -268,6 +278,26 @@ export function useHomeModel(options?: {
       });
       return nextSession;
     } catch (error) {
+      if (canUseLocalDevFallback(config)) {
+        const nextSession: AuthSessionSnapshot = {
+          userId: "local-dev-player",
+          accessToken: "local-dev-access-token",
+          onboardingRequired: false,
+          nicknameInput: "Local Dev",
+          expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+        };
+        sessionController.applySessionSnapshot(nextSession, {
+          displayName: "Local Dev",
+          isGuest: true,
+          isAdmin: false,
+          isModerator: false,
+          leaderboard: null,
+          nicknameError: "",
+          authLoading: false,
+          authError: "",
+        });
+        return nextSession;
+      }
       sessionController.setAuthPending({
         authLoading: false,
         authError: getErrorMessage(error, "Guest login failed"),
